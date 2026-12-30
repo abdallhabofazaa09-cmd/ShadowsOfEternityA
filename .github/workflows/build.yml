@@ -27,14 +27,12 @@ jobs:
 
       - name: Install Android SDK packages
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          set -e
 
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
-          fi
+          SDKMANAGER=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)
 
           if [ -z "$SDKMANAGER" ]; then
-            echo "SDKMANAGER NOT FOUND"
+            echo "ERROR: sdkmanager NOT FOUND"
             exit 1
           fi
 
@@ -44,28 +42,47 @@ jobs:
             "platform-tools" \
             "platforms;android-34" \
             "build-tools;34.0.0" \
+            "cmdline-tools;latest" \
             "cmake;3.10.2.4988404" \
             "ndk;23.2.8568313"
 
+          echo "ANDROID SDK INSTALLED"
+
       - name: Install Godot 4.4.1
         run: |
+          set -e
+
           wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_linux.x86_64.zip
+
           unzip -q Godot_v4.4.1-stable_linux.x86_64.zip
+
           sudo mv Godot_v4.4.1-stable_linux.x86_64 /usr/local/bin/godot
           sudo chmod +x /usr/local/bin/godot
 
+          godot --version
+
       - name: Install Android Export Templates
         run: |
-          mkdir -p ~/.local/share/godot/export_templates/4.4.1.stable
+          set -e
+
+          TEMPLATE_DIR="$HOME/.local/share/godot/export_templates/4.4.1.stable"
+
+          mkdir -p "$TEMPLATE_DIR"
 
           wget -q https://github.com/godotengine/godot/releases/download/4.4.1-stable/Godot_v4.4.1-stable_export_templates.tpz
 
           unzip -q Godot_v4.4.1-stable_export_templates.tpz -d templates
 
-          cp templates/templates/android_debug.apk ~/.local/share/godot/export_templates/4.4.1.stable/
-          cp templates/templates/android_release.apk ~/.local/share/godot/export_templates/4.4.1.stable/
+          cp templates/templates/android_debug.apk "$TEMPLATE_DIR/"
+          cp templates/templates/android_release.apk "$TEMPLATE_DIR/"
 
-          echo "4.4.1.stable" > ~/.local/share/godot/export_templates/4.4.1.stable/version.txt
+          if [ -f templates/templates/android_source.zip ]; then
+            cp templates/templates/android_source.zip "$TEMPLATE_DIR/"
+          fi
+
+          echo "4.4.1.stable" > "$TEMPLATE_DIR/version.txt"
+
+          ls -lh "$TEMPLATE_DIR"
 
       - name: Create Debug Keystore
         run: |
@@ -77,9 +94,14 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -keyalg RSA -keysize 2048 -validity 10000
 
+          test -f "$GITHUB_WORKSPACE/debug.keystore"
+
       - name: Extract Game Project
         run: |
+          set -e
+
           mkdir -p extracted
+
           unzip -q SHADOWS_OF_ETERNITY_Complete_Edition.zip -d extracted
 
           PROJECT_FILE=$(find extracted -name project.godot -type f | head -n 1)
@@ -89,14 +111,19 @@ jobs:
             exit 1
           fi
 
-          PROJECT_DIR=$(dirname "$PROJECT_FILE")
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+
           echo "PROJECT_DIR=$GITHUB_WORKSPACE/$PROJECT_DIR" >> "$GITHUB_ENV"
+
+          echo "PROJECT FOUND: $PROJECT_DIR"
 
       - name: Create Android Export Preset
         run: |
+          set -e
+
           mkdir -p "$PROJECT_DIR/build"
 
-          cat > "$PROJECT_DIR/export_presets.cfg" <<'EOF'
+          cat > "$PROJECT_DIR/export_presets.cfg" <<EOF
           [preset.0]
           name="Android"
           platform="Android"
@@ -128,15 +155,35 @@ jobs:
           keystore/debug_password="android"
           EOF
 
+          echo "EXPORT PRESET:"
+          cat "$PROJECT_DIR/export_presets.cfg"
+
       - name: Configure Godot Android Settings
         run: |
-          mkdir -p ~/.config/godot
+          set -e
 
-          cat > ~/.config/godot/editor_settings-4.tres <<EOF
+          mkdir -p "$HOME/.config/godot"
+
+          cat > "$HOME/.config/godot/editor_settings-4.tres" <<EOF
           [resource]
           export/android/java_sdk_path = "$JAVA_HOME"
           export/android/android_sdk_path = "$ANDROID_HOME"
           EOF
+
+          echo "JAVA_HOME=$JAVA_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+
+      - name: Check Android Setup
+        run: |
+          set -e
+
+          test -f "$GITHUB_WORKSPACE/debug.keystore"
+          test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_debug.apk"
+          test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_release.apk"
+
+          "$ANDROID_HOME/platform-tools/adb" version
+
+          echo "ANDROID SETUP CHECK PASSED"
 
       - name: Import Game
         run: |
@@ -144,9 +191,20 @@ jobs:
 
       - name: Build APK
         run: |
+          set -e
+
+          mkdir -p "$PROJECT_DIR/build"
+
+          "$ANDROID_HOME/platform-tools/adb" start-server || true
+
           godot --headless --path "$PROJECT_DIR" \
-            --export-debug Android \
-            "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk"
+            --export-debug "Android" \
+            "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk" \
+            --verbose
+
+          test -f "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk"
+
+          echo "APK BUILD SUCCESSFUL"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
