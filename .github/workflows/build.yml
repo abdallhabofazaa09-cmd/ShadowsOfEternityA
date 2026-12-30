@@ -46,8 +46,6 @@ jobs:
             "cmake;3.10.2.4988404" \
             "ndk;23.2.8568313"
 
-          echo "ANDROID SDK INSTALLED"
-
       - name: Install Godot 4.4.1
         run: |
           set -e
@@ -93,8 +91,6 @@ jobs:
             -keypass android \
             -dname "CN=Android Debug,O=Android,C=US" \
             -keyalg RSA -keysize 2048 -validity 10000
-
-          test -f "$GITHUB_WORKSPACE/debug.keystore"
 
       - name: Extract Game Project
         run: |
@@ -155,9 +151,6 @@ jobs:
           keystore/debug_password="android"
           EOF
 
-          echo "EXPORT PRESET:"
-          cat "$PROJECT_DIR/export_presets.cfg"
-
       - name: Configure Godot Android Settings
         run: |
           set -e
@@ -170,18 +163,22 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           EOF
 
-          echo "JAVA_HOME=$JAVA_HOME"
-          echo "ANDROID_HOME=$ANDROID_HOME"
-
       - name: Check Android Setup
         run: |
           set -e
 
+          echo "Checking Java..."
+          java -version
+
+          echo "Checking Android SDK..."
+          test -d "$ANDROID_HOME/platform-tools"
+
+          echo "Checking Debug Keystore..."
           test -f "$GITHUB_WORKSPACE/debug.keystore"
+
+          echo "Checking Godot Templates..."
           test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_debug.apk"
           test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_release.apk"
-
-          "$ANDROID_HOME/platform-tools/adb" version
 
           echo "ANDROID SETUP CHECK PASSED"
 
@@ -189,26 +186,52 @@ jobs:
         run: |
           godot --headless --editor --path "$PROJECT_DIR" --import
 
-      - name: Build APK
+      - name: Diagnose Android Export
         run: |
-          set -e
+          set +e
 
           mkdir -p "$PROJECT_DIR/build"
 
-          "$ANDROID_HOME/platform-tools/adb" start-server || true
+          godot --headless --editor --path "$PROJECT_DIR" \
+            --verbose --quit 2>&1 | tee godot-diagnose.log
 
           godot --headless --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk" \
-            --verbose
+            --verbose 2>&1 | tee export-diagnose.log
 
-          test -f "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk"
+          RESULT=${PIPESTATUS[0]}
+
+          echo "===== EXPORT ERRORS ====="
+
+          grep -i -E "error|missing|invalid|android|keystore|sdk|jdk|template|not found" export-diagnose.log || true
+
+          if [ "$RESULT" -ne 0 ]; then
+            echo "APK EXPORT FAILED"
+            exit 1
+          fi
+
+          if [ ! -f "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk" ]; then
+            echo "APK FILE NOT FOUND"
+            exit 1
+          fi
 
           echo "APK BUILD SUCCESSFUL"
 
       - name: Upload APK
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: SHADOWS-OF-ETERNITY-APK
           path: extracted/**/build/SHADOWS_OF_ETERNITY.apk
           if-no-files-found: error
+
+      - name: Upload Diagnostic Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: GODOT-DIAGNOSTIC-LOGS
+          path: |
+            godot-diagnose.log
+            export-diagnose.log
+          if-no-files-found: ignore
