@@ -1,0 +1,71 @@
+
+name: Build SHADOWS OF ETERNITY APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "**.zip"
+      - ".github/workflows/android.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: barichello/godot-ci:4.4.1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract game project
+        run: |
+          mkdir -p extracted
+          unzip -q SHADOWS_OF_ETERNITY_Complete_Edition.zip -d extracted
+          echo "PROJECT_DIR=$GITHUB_WORKSPACE/extracted/SHADOWS_OF_ETERNITY_Prototype_24" >> $GITHUB_ENV
+
+      - name: Create Android export preset
+        run: |
+          cat > extracted/SHADOWS_OF_ETERNITY_Prototype_24/export_presets.cfg <<'EOF'
+          [preset.0]
+          name="Android"
+          platform="Android"
+          runnable=true
+          dedicated_server=false
+          custom_features=""
+          export_filter="all_resources"
+          include_filter=""
+          exclude_filter=""
+          export_path="build/SHADOWS_OF_ETERNITY.apk"
+          encryption_include_filters=""
+          encryption_exclude_filters=""
+          encrypt_pck=false
+          encrypt_directory=false
+
+          [preset.0.options]
+          custom_template/debug=""
+          custom_template/release=""
+          architectures/armeabi-v7a=false
+          architectures/arm64-v8a=true
+          architectures/x86=false
+          architectures/x86_64=false
+          package/unique_name="org.godotengine.shadowsofeternity"
+          package/name="SHADOWS OF ETERNITY"
+          version/code=1
+          version/name="1.0"
+          EOF
+
+      - name: Import project
+        run: |
+          mkdir -p "$PROJECT_DIR/build"
+          godot --headless --editor --path "$PROJECT_DIR" --import
+
+      - name: Build APK
+        run: |
+          godot --headless --path "$PROJECT_DIR" --export-debug Android "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHADOWS-OF-ETERNITY-APK
+          path: extracted/SHADOWS_OF_ETERNITY_Prototype_24/build/SHADOWS_OF_ETERNITY.apk
