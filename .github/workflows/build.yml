@@ -25,7 +25,7 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Install Android SDK packages
+      - name: Install Android SDK
         run: |
           set -e
 
@@ -46,7 +46,7 @@ jobs:
             "cmake;3.10.2.4988404" \
             "ndk;23.2.8568313"
 
-      - name: Install Godot 4.4.1
+      - name: Install Godot
         run: |
           set -e
 
@@ -59,7 +59,7 @@ jobs:
 
           godot --version
 
-      - name: Install Android Export Templates
+      - name: Install Export Templates
         run: |
           set -e
 
@@ -80,8 +80,6 @@ jobs:
 
           echo "4.4.1.stable" > "$TEMPLATE_DIR/version.txt"
 
-          ls -lh "$TEMPLATE_DIR"
-
       - name: Create Debug Keystore
         run: |
           keytool -genkeypair -v \
@@ -92,7 +90,7 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -keyalg RSA -keysize 2048 -validity 10000
 
-      - name: Extract Game Project
+      - name: Extract Game
         run: |
           set -e
 
@@ -113,6 +111,43 @@ jobs:
 
           echo "PROJECT FOUND: $PROJECT_DIR"
 
+      - name: Enable Android Texture Compression
+        run: |
+          set -e
+
+          python3 - "$PROJECT_DIR/project.godot" <<'PY'
+          import sys
+          import re
+
+          path = sys.argv[1]
+
+          with open(path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          key = "textures/vram_compression/import_etc2_astc"
+          setting = key + "=true"
+
+          pattern = r"(?m)^" + re.escape(key) + r"\s*=.*$"
+
+          if re.search(pattern, content):
+              content = re.sub(pattern, setting, content)
+          elif "[rendering]" in content:
+              content = content.replace(
+                  "[rendering]",
+                  "[rendering]\n" + setting,
+                  1
+              )
+          else:
+              content += "\n[rendering]\n" + setting + "\n"
+
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(content)
+
+          print("ETC2/ASTC texture compression enabled")
+          PY
+
+          grep -n "import_etc2_astc" "$PROJECT_DIR/project.godot"
+
       - name: Create Android Export Preset
         run: |
           set -e
@@ -124,12 +159,14 @@ jobs:
           name="Android"
           platform="Android"
           runnable=true
+          advanced_options=true
           dedicated_server=false
           custom_features=""
           export_filter="all_resources"
           include_filter=""
           exclude_filter=""
           export_path="build/SHADOWS_OF_ETERNITY.apk"
+          patches=PackedStringArray()
           encryption_include_filters=""
           encryption_exclude_filters=""
           encrypt_pck=false
@@ -138,20 +175,21 @@ jobs:
           [preset.0.options]
           custom_template/debug=""
           custom_template/release=""
+          gradle_build/use_gradle_build=false
           architectures/armeabi-v7a=false
           architectures/arm64-v8a=true
           architectures/x86=false
           architectures/x86_64=false
-          package/unique_name="org.godotengine.shadowsofeternity"
-          package/name="SHADOWS OF ETERNITY"
           version/code=1
           version/name="1.0"
+          package/unique_name="org.godotengine.shadowsofeternity"
+          package/name="SHADOWS OF ETERNITY"
           keystore/debug="$GITHUB_WORKSPACE/debug.keystore"
           keystore/debug_user="androiddebugkey"
           keystore/debug_password="android"
           EOF
 
-      - name: Configure Godot Android Settings
+      - name: Configure Android Paths
         run: |
           set -e
 
@@ -163,58 +201,25 @@ jobs:
           export/android/android_sdk_path = "$ANDROID_HOME"
           EOF
 
-      - name: Check Android Setup
-        run: |
-          set -e
-
-          echo "Checking Java..."
           java -version
-
-          echo "Checking Android SDK..."
-          test -d "$ANDROID_HOME/platform-tools"
-
-          echo "Checking Debug Keystore..."
-          test -f "$GITHUB_WORKSPACE/debug.keystore"
-
-          echo "Checking Godot Templates..."
-          test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_debug.apk"
-          test -f "$HOME/.local/share/godot/export_templates/4.4.1.stable/android_release.apk"
-
-          echo "ANDROID SETUP CHECK PASSED"
+          "$ANDROID_HOME/platform-tools/adb" version
 
       - name: Import Game
         run: |
           godot --headless --editor --path "$PROJECT_DIR" --import
 
-      - name: Diagnose Android Export
+      - name: Build APK
         run: |
-          set +e
+          set -o pipefail
 
           mkdir -p "$PROJECT_DIR/build"
-
-          godot --headless --editor --path "$PROJECT_DIR" \
-            --verbose --quit 2>&1 | tee godot-diagnose.log
 
           godot --headless --path "$PROJECT_DIR" \
             --export-debug "Android" \
             "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk" \
             --verbose 2>&1 | tee export-diagnose.log
 
-          RESULT=${PIPESTATUS[0]}
-
-          echo "===== EXPORT ERRORS ====="
-
-          grep -i -E "error|missing|invalid|android|keystore|sdk|jdk|template|not found" export-diagnose.log || true
-
-          if [ "$RESULT" -ne 0 ]; then
-            echo "APK EXPORT FAILED"
-            exit 1
-          fi
-
-          if [ ! -f "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk" ]; then
-            echo "APK FILE NOT FOUND"
-            exit 1
-          fi
+          test -f "$PROJECT_DIR/build/SHADOWS_OF_ETERNITY.apk"
 
           echo "APK BUILD SUCCESSFUL"
 
@@ -226,12 +231,10 @@ jobs:
           path: extracted/**/build/SHADOWS_OF_ETERNITY.apk
           if-no-files-found: error
 
-      - name: Upload Diagnostic Logs
+      - name: Upload Diagnostic Log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: GODOT-DIAGNOSTIC-LOGS
-          path: |
-            godot-diagnose.log
-            export-diagnose.log
+          name: GODOT-ERROR-LOG
+          path: export-diagnose.log
           if-no-files-found: ignore
